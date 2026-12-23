@@ -5,39 +5,44 @@ This file provides coding standards and operational guidance for agents working 
 ## Build, Lint, and Test Commands
 
 ### Running the Application
+Runtime and package manager: **Bun 1.5**. Deployment: Docker (`docker-compose.yml`), port 17100,
+plus the `svc:lmapi` Tailscale Service. See README.md "Running LMApi".
 ```bash
-npm run dev      # Run with ts-node (development)
-npm run build    # Compile TypeScript to dist/
-npm run start    # Run compiled JavaScript from dist/
+bun install
+bun run dev          # bun --watch src/app.ts
+bun run start        # bun src/app.ts (what the container runs)
+bun run typecheck    # tsc --noEmit
+bun run docker:up    # docker compose up -d --build
+bun run build        # tsc to dist/ (only needed for Node: bun run start:node)
 ```
+Keep `src/` free of Bun-only APIs (`Bun.*`, `bun:sqlite`, `bun:test`) so the code still runs on
+Node and the dormant HomeBase adapter (`src/host/`, `bun run build:host`) still compiles.
 
 ### Testing
-This project uses manual test scripts rather than a test framework. Run tests with ts-node:
-
+Unit and route tests use **Vitest** (`tests/`, `src/host/__tests__/`):
 ```bash
-# Test all routes
-npm run test:routes
+bun run test           # bun --bun vitest run (Bun runtime)
+bun run test:node      # vitest run (Node runtime)
+bun run test:coverage
+```
 
-# Test specific endpoints
-npm run test:route:any           # Test /generate/any endpoint
-npm run test:route:transcribe    # Test transcription summary
-npm run test:chat                # Test chat completions
-
-# Run a single test script directly
-ts-node scripts/testRoutes.ts
-ts-node scripts/testGenerateAny.ts
-ts-node scripts/testTranscriptionSummary.ts
-ts-node scripts/testChatCompletions.ts
-ts-node scripts/testGrouping.ts
+Integration scripts run against a live server and reachable Ollama servers:
+```bash
+bun run test:routes
+bun run test:route:any           # /generate/any
+bun run test:route:transcribe    # transcription summary
+bun run test:chat                # chat completions
+bun scripts/testGrouping.ts      # any script directly
 ```
 
 ### Environment Variables
-Create a `.env` file in the root:
+Copy `.env.example` to `.env`. It documents every variable. Key ones:
 ```env
-PORT=3111
+PORT=17100
 MAX_PARALLEL_PER_SERVER=4
 SERVER_CHECK_INTERVAL_MS=300000
-LOG_LEVEL=trace
+LOG_LEVEL=info
+# LMAPI_DATA_DIR / LMAPI_SERVERS_CONFIG_PATH relocate mutable state (set in the container)
 ```
 
 ## Code Style Guidelines
@@ -133,7 +138,7 @@ export class LogService {
 
 Usage:
 ```typescript
-LogService.info('Server started', { port: 3111 });
+LogService.info('Server started', { port: 17100 });
 ```
 
 ### Request Validation with Zod
@@ -249,7 +254,7 @@ io.emit(SOCKET_EVENTS.PROMPT_HISTORY_ADDED, record);
 
 ### Database
 - Use better-sqlite3 for SQLite operations
-- Initialize in DbService.initialize()
+- Initialize in DbService.initialize(); resolve paths only through `AppPaths` (never `process.cwd()` directly)
 - Follow schema documented in README.md
 
 ### Configuration
@@ -267,7 +272,7 @@ When writing test scripts:
 
 Example test structure:
 ```typescript
-const PORT = process.env.PORT || '3111';
+const PORT = process.env.PORT || '17100';
 const BASE_URL = process.env.BASE_URL || `http://localhost:${PORT}`;
 
 async function request(method: string, path: string, body?: unknown) {

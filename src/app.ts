@@ -133,6 +133,13 @@ export function buildApp(basePath: string = '/'): { app: express.Express; httpSe
 
 async function start() {
     try {
+        // Container deployments relocate mutable state (history DB, logs,
+        // reports, live servers.json) onto a volume. Must run before any
+        // service resolves a path, including file logging just below.
+        AppPaths.configure({
+            dataDir: process.env.LMAPI_DATA_DIR || undefined,
+            serversConfigPath: process.env.LMAPI_SERVERS_CONFIG_PATH || undefined,
+        });
         LogService.initializeFileLogging();
         ConfigService.loadConfig();
         const PORT = ConfigService.getPort();

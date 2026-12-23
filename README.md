@@ -18,6 +18,88 @@ LMApi is an intelligent request router and load balancer for Ollama servers. The
 - **Observability endpoints** (`/api/requests/active`, `/api/queue`, `/api/groups/:groupId`) that expose in-flight request state and queue depth in real time, making evals agent-observable.
 - **Health endpoint** (`/health`) for liveness checks and infrastructure monitoring.
 
+## Running LMApi
+
+LMApi runs on [Bun](https://bun.sh) 1.5 and is deployed as its own Docker container on port
+**17100**. The code uses no Bun-only APIs, so Node still works (`bun run build && bun run start:node`).
+The HomeBase hosted adapter (`src/host/`) is kept but **dormant**: HomeBase is no longer how
+LMApi is deployed. Background and measurements:
+[docs/plans/2026-12-22-standalone-bun-docker-tailscale-service.md](docs/plans/2026-12-22-standalone-bun-docker-tailscale-service.md).
+
+### With Docker (the deployment)
+
+```bash
+cp .env.example .env        # then fill in OPENROUTER_API_KEY, etc.
+docker compose up -d --build    # or: bun run docker:up
+docker compose ps               # lmapi should show (healthy)
+```
+
+- **LAN:** `http://<host-lan-ip>:17100`. The port is published on all interfaces. LMApi has
+  **no authentication**, so anyone who can reach the port can use it.
+- **Tailnet:** `https://lmapi.<tailnet>.ts.net`, through the `svc:lmapi` Tailscale Service
+  (see below).
+- **State** is bind-mounted at `./docker-data` (gitignored):
+
+  | Path | Contents |
+  |---|---|
+  | `docker-data/config/servers.json` | Live server list. Seeded from `src/config/servers.json` on first start, then edited by the dashboard (enable/disable/reorder). Edit this copy, not the template, to change the container's servers. |
+  | `docker-data/data/history.db` | Prompt history (SQLite, WAL) |
+  | `docker-data/logs/` | Daily log files |
+  | `docker-data/reports/` | Evaluator reports |
+
+- **Ollama servers** are reached by LAN IP from inside the container with no extra setup.
+  `localhost` inside the container means the container itself, so a server on the Docker host
+  must use `http://host.docker.internal:11434` (or the host's LAN IP) in
+  `docker-data/config/servers.json`.
+- The image build runs `tsc --noEmit` and the Vitest suite. A failing test fails the build.
+- Compose sets `TZ` (default `America/New_York`) so log timestamps and the daily log rollover
+  match the host.
+
+### As a Tailscale Service (`svc:lmapi`)
+
+Tailscale runs on the **host**, not in the container. The host is tagged `tag:dev-service-host`
+and advertises the service with `tailscale serve`, the same way as `svc:vault` and `svc:memory`.
+
+1. **Tailnet policy** (one-time). Older policy drafts (the SourceManager SO-6C work) may already
+   list `svc:lmapi` in the `autogroup:admin`, `tag:client` and `tag:monitoring` grants, with a
+   header comment pointing at the old port 3111. Check before adding anything:
+   ```jsonc
+   // svc:lmapi -> http://127.0.0.1:17100        (fix the port if the comment says 3111)
+   "grants": [
+     // "svc:lmapi" in the dst of the autogroup:admin grant on 443 (add it if missing), and:
+     { "src": ["tag:hermes"], "dst": ["svc:lmapi"], "ip": ["443"] }
+   ],
+   "autoApprovers": {
+     "services": { "svc:lmapi": ["tag:dev-service-host"] }
+   }
+   ```
+   `tag:hermes` must exist in `tagOwners`. Keep or drop the `tag:client` and `tag:monitoring`
+   entries deliberately: LMApi has no auth, so every principal in a grant gets full access.
+2. **Admin console** → Services → define `lmapi` with endpoint `tcp:443`. It may already exist
+   from the SO-6C work. If it does, reuse it.
+3. **On the host:**
+   ```bash
+   tailscale serve --service=svc:lmapi --https=443 http://127.0.0.1:17100
+   tailscale serve status --json
+   ```
+4. Check from another tailnet device: `curl -I https://lmapi.<tailnet>.ts.net/health`.
+
+Grants control only who reaches the **tailnet** name. LAN callers use `<host-lan-ip>:17100`
+directly. LMApi's own calls out to Ollama on LAN IPs don't involve Tailscale.
+
+To remove the service: `tailscale serve drain svc:lmapi`, then `tailscale serve clear svc:lmapi`.
+
+### Local development (Bun)
+
+```bash
+bun install
+bun run dev          # bun --watch src/app.ts, reads .env, state in the repo (data/, logs/)
+bun run test         # Vitest under the Bun runtime (bun run test:node for Node)
+bun run typecheck    # tsc --noEmit
+```
+
+Stop the container first, or set a different `PORT` in `.env`, because both use 17100.
+
 ### Server Pool Configuration (JSON)
 - Sorted array in priority order (index 0 is highest priority).
 - Schema example:
@@ -169,13 +251,18 @@ The system uses a **Priority-Fill** routing algorithm for the `/api/generate/any
 4.  **Queueing**: If all suitable servers are at maximum capacity, the request is placed in a priority queue and dispatched as soon as a slot becomes available.
 
 ### Configuration (.env)
-Create a `.env` file in the root directory to configure the system:
+Copy `.env.example` to `.env`. It documents every variable:
 ```env
-PORT=3111
+PORT=17100
 MAX_PARALLEL_PER_SERVER=4
 SERVER_CHECK_INTERVAL_MS=300000
-LOG_LEVEL=trace
+LOG_LEVEL=info
 OLLAMA_KEEP_ALIVE_MS=300000
+OPENROUTER_API_KEY=
+LMAPI_BASE_URL=http://localhost:17100
+# Optional path overrides (docker-compose.yml sets these in the container):
+# LMAPI_DATA_DIR=              directory holding data/history.db, logs/, reports/
+# LMAPI_SERVERS_CONFIG_PATH=   live servers.json, seeded from src/config/servers.json
 ```
 * 300000 = 5 min (Ollama's default)
 
@@ -212,7 +299,7 @@ The dashboard client automatically subscribes to these events and updates the UI
 - Timeouts and unreachable servers degrade gracefully: mark unavailable, requeue job.
 
 ### Development Notes (TypeScript API)
-- Recommended stack: Node.js + Express/Fastify, SQLite via better-sqlite3 or Prisma, pino/winston for logging.
+- Stack: Bun 1.5 runtime (Node-compatible code), Express 5, SQLite via better-sqlite3, pino for logging, Socket.IO, Zod, Vitest.
 - Services: `ServerPoolService`, `QueueService`, `ModelCacheService`, `PromptService`, `LogService`, `DbService`.
 - Consider background job to refresh model caches periodically.
 

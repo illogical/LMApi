@@ -1,0 +1,47 @@
+# LMApi: production container, rebuild to deploy (no source bind mounts).
+#   docker compose up -d --build        (bun run docker:up)
+#
+# Reachability:
+#   LAN      http://<host-ip>:17100       port published on all interfaces
+#   tailnet  https://lmapi.<tailnet>.ts.net  host-level `tailscale serve`
+#            --service=svc:lmapi --https=443 http://127.0.0.1:17100
+# LMApi has no authentication: anyone who can reach the port can use it.
+#
+# Outbound: Ollama servers in servers.json are reached by LAN IP from inside
+# the container. An entry that points at `localhost` means the container
+# itself. Point it at http://host.docker.internal:11434 (or the host's LAN IP)
+# in the container's copy: docker-data/config/servers.json.
+#
+# State lives under ./docker-data (bind mount, gitignored):
+#   config/servers.json   live server list, seeded from src/config/servers.json
+#                         on first start, then edited by the dashboard
+#   data/history.db       prompt history (SQLite, WAL)
+#   logs/                 daily log files
+#   reports/              evaluation reports
+name: lmapi
+
+services:
+  lmapi:
+    build:
+      context: .
+      target: runtime
+    image: lmapi:latest
+    restart: unless-stopped
+    stop_grace_period: 15s
+    env_file:
+      - .env
+    environment:
+      # These override .env, which is written for running on the host.
+      PORT: "17100"
+      NODE_ENV: production
+      # Log timestamps and the daily log-file rollover use this zone
+      # (the container would otherwise run on UTC).
+      TZ: ${TZ:-America/New_York}
+      LMAPI_DATA_DIR: /data
+      LMAPI_SERVERS_CONFIG_PATH: /data/config/servers.json
+    ports:
+      - "0.0.0.0:${LMAPI_HOST_PORT:-17100}:17100"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${LMAPI_DOCKER_DATA_PATH:-./docker-data}:/data

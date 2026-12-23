@@ -149,3 +149,5 @@ data/*.db-shm
 data/*.db-wal
 data/history.db
 .claude/
+# Docker volume state (history DB, logs, reports, live servers.json)
+docker-data/

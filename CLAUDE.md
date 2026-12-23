@@ -4,22 +4,48 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build & Run Commands
 
-```bash
-npm run dev          # Run in development mode (ts-node src/app.ts)
-npm run build        # Compile TypeScript to ./dist/
-npm start            # Run compiled output (node dist/app.js)
-```
-
-### Test Scripts (integration tests against running servers)
+Runtime and package manager: **Bun 1.5** (`bun.lock`; there is no `package-lock.json`).
 
 ```bash
-npm run test:routes           # Test route endpoints
-npm run test:route:any        # Test /api/generate/any
-npm run test:route:transcribe # Test transcription summarization agent
-npm run test:chat             # Test chat completion endpoints
+bun install
+bun run dev          # bun --watch src/app.ts
+bun start            # bun src/app.ts (what the container runs; no build step)
+bun run typecheck    # tsc --noEmit
+bun run build        # tsc to ./dist/ (only for Node: bun run start:node)
+bun run build:host   # dormant HomeBase adapter bundle (keep it compiling)
 ```
 
-There is no unit test framework — `npm test` is a placeholder. The test scripts above require the server to be running and Ollama servers to be reachable.
+### Tests
+
+```bash
+bun run test           # Vitest under the Bun runtime (tests/, src/host/__tests__/)
+bun run test:node      # the same suite on Node
+bun run test:coverage
+```
+
+Integration scripts (require a running server and reachable Ollama servers):
+
+```bash
+bun run test:routes           # Test route endpoints
+bun run test:route:any        # Test /api/generate/any
+bun run test:route:transcribe # Test transcription summarization agent
+bun run test:chat             # Test chat completion endpoints
+```
+
+## Deployment
+
+- **Docker** is the deployment: `docker compose up -d --build` (`bun run docker:up`). One
+  container, `lmapi`, published on `0.0.0.0:17100` so the LAN can reach it. The image build runs
+  the typecheck and the test suite as a gate.
+- **Mutable state** goes on the `./docker-data:/data` bind mount through `LMAPI_DATA_DIR` and
+  `LMAPI_SERVERS_CONFIG_PATH` (read in `start()` in `src/app.ts`, applied through
+  `AppPaths.configure()`). Every path must resolve through `AppPaths`.
+- **Tailnet:** the host (`tag:dev-service-host`) advertises `svc:lmapi` with
+  `tailscale serve --service=svc:lmapi --https=443 http://127.0.0.1:17100`. README "Running
+  LMApi" has the policy snippet.
+- **Portability:** no Bun-only APIs (`Bun.*`, `bun:sqlite`, `bun:test`) in `src/`. The code must
+  keep running on Node, and the HomeBase adapter in `src/host/` is dormant but kept compiling.
+- Plan and measurements: `docs/plans/2026-12-22-standalone-bun-docker-tailscale-service.md`.
 
 ## Architecture
 
@@ -74,13 +100,15 @@ All request bodies are validated with Zod schemas defined alongside routes and t
 
 | Variable | Default | Description |
 |---|---|---|
-| `PORT` | `3000` | HTTP server port |
+| `PORT` | `3000` (`.env` uses `17100`) | HTTP server port |
 | `LOG_LEVEL` | `trace` | Pino log level (`trace`, `debug`, `info`, `warn`, `error`, `fatal`) |
 | `MAX_PARALLEL_PER_SERVER` | `4` | Max concurrent requests per Ollama server |
 | `SERVER_CHECK_INTERVAL_MS` | `300000` | Background health check interval (ms) |
 | `OLLAMA_KEEP_ALIVE_MS` | `300000` | How long Ollama keeps a model in VRAM after last use (ms). Should match `OLLAMA_KEEP_ALIVE` on your Ollama servers (default 5 min). Used by the warm-routing steps to avoid stale VRAM assumptions. If servers have different keep-alive settings, use the shortest. |
 | `OPENROUTER_API_KEY` | — | API key for OpenRouter cloud fallback |
 | `LMAPI_BASE_URL` | — | Public base URL of this LMApi instance |
+| `LMAPI_DATA_DIR` | repo root | Directory holding `data/history.db`, `logs/` and `reports/`. Set to `/data` in the container. |
+| `LMAPI_SERVERS_CONFIG_PATH` | `src/config/servers.json` | Live, dashboard-edited servers.json. Seeded from the template if missing. Set to `/data/config/servers.json` in the container. |
 
 ### Ollama Server Configuration
 
@@ -107,6 +135,6 @@ curl -X POST http://<server>/api/chat -d '{"model":"<name>","keep_alive":0,"mess
 - **TypeScript strict mode** with CommonJS modules targeting ES2020
 - Core type definitions live in `src/types.ts`; Socket.IO event constants in `src/constants.ts`
 - Model names follow Ollama tag format (`modelname` or `modelname:tag`, implicit `:latest`)
-- Database at `data/history.db`; logs at `logs/log-YYYY-MM-DD.log`
+- Database at `<LMAPI_DATA_DIR>/data/history.db`; logs at `<LMAPI_DATA_DIR>/logs/` (pino-roll, daily)
 - Dashboard served from `src/public/` at `/log-dashboard` and `/history`
 - SSE streaming uses `text/event-stream` with `data: [DONE]` sentinel

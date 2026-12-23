@@ -1,5 +1,11 @@
 # LMApi HomeBase Integration Plan
 
+> **Dormant 2026-12-22.** HomeBase is no longer how LMApi is deployed. LMApi now runs on Bun as
+> its own Docker container on port 17100, reachable on the LAN and as the `svc:lmapi` Tailscale
+> Service. See [2026-12-22-standalone-bun-docker-tailscale-service.md](2026-12-22-standalone-bun-docker-tailscale-service.md).
+> The adapter in `src/host/` is kept and still compiles (`bun run build:host`), but nothing
+> deploys it. The plan below is a historical record.
+
 **Status:** Approved 2026-08-16. Phased, with a stop-and-verify checkpoint
 after each phase — implement one phase per session unless a session
 explicitly continues further.
