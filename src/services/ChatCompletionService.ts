@@ -97,6 +97,8 @@ export class ChatCompletionService {
         let firstTokenMs: number | undefined;
         let accumulatedResponse: ChatCompletionResponse | null = null;
         let buffer = '';
+        // Ollama sends its own [DONE]; forward it once and don't append another.
+        let doneSent = false;
 
         try {
             if (!reader) {
@@ -120,6 +122,7 @@ export class ChatCompletionService {
                         
                         if (data === '[DONE]') {
                             clientRes.write('data: [DONE]\n\n');
+                            doneSent = true;
                             break;
                         }
 
@@ -209,7 +212,9 @@ export class ChatCompletionService {
             }
 
             // Send final [DONE] if not already sent
-            clientRes.write('data: [DONE]\n\n');
+            if (!doneSent) {
+                clientRes.write('data: [DONE]\n\n');
+            }
             clientRes.end();
 
             // Return accumulated response for DB logging

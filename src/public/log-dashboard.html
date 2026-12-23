@@ -308,7 +308,7 @@
             <div class="server-head" data-server-name="${server.config.name}">
               <div class="server-name ${server.isOnline ? 'online' : 'offline'}">${server.config.name}</div>
             </div>
-            <div class="server-host">${host}</div>
+            <div class="server-host" title="${host}">${host}</div>
             <label class="server-toggle" title="${isDisabled ? 'Enable server' : 'Disable server'}">
               <input type="checkbox" class="server-enable-chk" ${isDisabled ? '' : 'checked'}>
               <span class="toggle-track"></span>

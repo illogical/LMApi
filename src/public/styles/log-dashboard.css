@@ -450,6 +450,7 @@ button:hover {
 /* .status-indicator removed */
 
 .server-host {
+  max-width: 100%;
   font-size: 11px;
   color: var(--muted);
   font-family: 'Consolas', 'Monaco', 'Courier New', monospace;

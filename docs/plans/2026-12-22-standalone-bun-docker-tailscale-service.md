@@ -3,7 +3,7 @@ type: implementation-plan
 title: "LMApi: Bun runtime, standalone Docker container on the LAN, svc:lmapi Tailscale Service"
 description: "Move LMApi off HomeBase onto Bun 1.5 in its own Docker container on port 17100, reachable on the LAN and advertised as svc:lmapi."
 tags: [Plan, Deployment, Software]
-status: in-progress  # phases 1-3 and 5 done; phase 4 (policy + tailscale serve) and the cross-repo follow-ups remain
+status: done  # svc:lmapi live 2026-12-22; open: HomeBase lmapi entry, Hermes URL
 owner: "Matt / Agent"
 created: 2026-12-22
 updated: 2026-12-22
@@ -48,16 +48,20 @@ LMApi had never run on Bun before. The stray `bun.lock` noted in the HomeBase pl
 
 ## Callers (inventory, 2026-12-22)
 
-| Caller | Current target | Action |
+Port reference: Matt's port table. LMApi 17100, LMEval 17105, HomeBase 17110, MemoryApi 17112,
+MemoryApi dev 17113, VaultView 17114, all on TINY-TOWER.
+
+| Caller | Was | Now |
 |---|---|---|
-| DevPlanner `.env` | `OLLAMA_BASE_URL=http://localhost:17100` | None. Same port. |
-| MemoryApi `.env` | `LLM_HOST=http://host.docker.internal:17100` | None. |
-| MemoryApi `docker-compose.yml` comment | Says to use `host.docker.internal:17114` once LMApi ships | **Other repo:** change to **17100**. 17114 is VaultView's port. |
-| SourceManager `data/projects.json` | `lmapi-api` port 17100, `tailscaleServiceTarget: http://127.0.0.1:3111` | **Other repo:** target → `http://127.0.0.1:17100`. Drop the managed dev service or mark it as Docker-run. |
-| SourceManager `docs/TailscalePolicyConfiguration.json` | Header `svc:lmapi → 127.0.0.1:3111` | **Other repo:** → 17100. |
-| LMEval `.example.env` | `LMAPI_BASE_URL=http://localhost:3111` | **Other repo:** → 17100. |
-| HomeBase config | `lmapi` app entry | **Other repo:** disable it so the two don't both serve LMApi. |
-| Hermes host | (outside these repos) | Set its LMApi URL to `https://lmapi.<tailnet>.ts.net` after phase 4. |
+| DevPlanner `.env` | `OLLAMA_BASE_URL=http://localhost:17100` | Unchanged (already correct). |
+| MemoryApi `.env` | `LLM_HOST=http://host.docker.internal:17100` | Unchanged (already correct). |
+| MemoryApi `docker-compose.yml` comment | LMApi at `host.docker.internal:17114` (VaultView's port) | **Fixed** → 17100. |
+| LMEval `.env` (local) | `LMAPI_BASE_URL=http://localhost:17110/lmapi` (the HomeBase route, now dead) | **Fixed** → `http://localhost:17100`. |
+| LMEval `.example.env`, `server/config.ts`, `vite.config.ts`, `README.md`, `scripts/test-execution.ts` | LMApi default `localhost:3111` | **Fixed** → 17100. |
+| SourceManager `data/projects.json` (local, untracked) | `svc:lmapi` target `:3111`; `svc:memory` target `:17107`; LMEval API `:3200` | **Fixed** → `:17100`, `:17112`, `:17105`. The MemoryApi managed dev service still runs on 17107 (MemoryApi's host `.env`). |
+| SourceManager `docs/TailscalePolicyConfiguration.json` header | lmapi `3111`, memory `17107`, lmeval-api `3200` | **Fixed** → 17100, 17112 (+ `svc:memory-dev` → 17113), 17105. Only the comments changed; grants are untouched. |
+| HomeBase config | `lmapi` app entry | Open: disable it so HomeBase and Docker don't both serve LMApi. |
+| Hermes host | (outside these repos) | Open: set its LMApi URL to `https://lmapi.<tailnet>.ts.net` after phase 4. |
 
 ## Phases
 
@@ -74,7 +78,8 @@ scripts are `typecheck`, `test:node`, `start:node` and `docker:{up,down,logs}`.
 `Dockerfile` (build gate + runtime), `.dockerignore`, `docker-compose.yml`, `.env.example`,
 `docker-data/` gitignored, and the `AppPaths.configure()` hookup in `src/app.ts`.
 
-### 4. Tailscale Service: **Matt applies it**
+### 4. Tailscale Service: done (2026-12-22)
+The policy was applied with `svc:lmapi`, `svc:memory` and `svc:memory-dev` (admin), plus `tag:hermes` → `svc:lmapi`. TINY-TOWER advertises `svc:lmapi` → `http://127.0.0.1:17100`. Matt confirmed the dashboard over the tailnet. The steps as planned:
 1. Policy. The July SO-6C draft may already list `svc:lmapi` in the `autogroup:admin`,
    `tag:client` and `tag:monitoring` grants. Check the live policy first:
    - Header comment: `// svc:lmapi -> http://127.0.0.1:17100`
@@ -96,8 +101,8 @@ README "Running LMApi" (Docker, Tailscale Service, local Bun dev), CLAUDE.md, AG
 ## Done when
 - `docker compose ps` shows `lmapi` as `(healthy)`. **Yes.**
 - `/health` answers on `127.0.0.1:17100` and on the host's LAN IP. **Yes.**
-- `https://lmapi.<tailnet>.ts.net/health` answers from another tailnet device. **Pending phase 4.**
-- `bun run test` and `bun run test:node` pass. **Yes, 233/233 each.**
+- `https://lmapi.<tailnet>.ts.net` answers from another tailnet device. **Yes** (Matt, 2026-12-22).
+- `bun run test` and `bun run test:node` pass. **Yes, 233/233 each** (235 after the `[DONE]` fix).
 
 ## Results
 
@@ -136,8 +141,7 @@ under burst load Bun's heap grows higher before collecting. `--smol` didn't help
 used. Real traffic is dominated by Ollama latency, not by LMApi's own request handling.
 
 ## Follow-ups
-- Phase 4 and the cross-repo caller updates above.
-- `ChatCompletionService.streamChatCompletion` sends `data: [DONE]` twice when Ollama sends its
-  own (no `doneSent` guard, unlike `ProviderService`). This predates the migration and is
-  unrelated to Bun.
+- Phase 4, and the two open caller rows above (HomeBase entry, Hermes URL).
+- The SourceManager LMEval frontend entry (5177) isn't in the port table. Confirm it.
+- ~~Double `data: [DONE]` on streamed Ollama completions~~ **Fixed 2026-12-22.** `ChatCompletionService` now has the same `doneSent` guard as `ProviderService`, with a regression test in `tests/services/ChatCompletionService.test.ts`. The suite is now 235 tests.
 - TypeScript 7 evaluation.
