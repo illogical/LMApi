@@ -30,7 +30,7 @@ const PromptSchema = z.object({
     model: z.string(),
     serverName: z.string().optional(),
     groupId: z.string().optional(),
-    params: z.record(z.any()).optional(),
+    params: z.record(z.string(), z.any()).optional(),
     maxParallelPerServer: z.number().int().positive().optional(),
 });
 
@@ -38,14 +38,14 @@ const PromptSchema = z.object({
 const AllPromptSchema = z.object({
     prompt: z.string(),
     model: z.string().optional(),
-    params: z.record(z.any()).optional(),
+    params: z.record(z.string(), z.any()).optional(),
     maxParallelPerServer: z.number().int().positive().optional(),
 });
 
 const BatchPromptSchema = z.object({
     prompt: z.string(),
     models: z.array(z.string()),
-    params: z.record(z.any()).optional(),
+    params: z.record(z.string(), z.any()).optional(),
     maxParallelPerServer: z.number().int().positive().optional(),
 });
 

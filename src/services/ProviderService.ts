@@ -10,7 +10,7 @@ const ProviderConfigSchema = z.object({
     enabled: z.boolean(),
     baseUrl: z.string().url(),
     apiKeyEnvVar: z.string(),
-    headers: z.record(z.string()),
+    headers: z.record(z.string(), z.string()),
     models: z.array(z.string()),
     routing: z.object({
         priority: z.enum(['primary', 'fallback']),
@@ -18,7 +18,7 @@ const ProviderConfigSchema = z.object({
     })
 });
 
-const ProvidersConfigSchema = z.record(ProviderConfigSchema);
+const ProvidersConfigSchema = z.record(z.string(), ProviderConfigSchema);
 
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema> & { name: string };
 export type ProvidersConfig = z.infer<typeof ProvidersConfigSchema>;
